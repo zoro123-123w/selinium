@@ -1,0 +1,147 @@
+import requests
+from bs4 import BeautifulSoup
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+import time
+
+# --- CONFIGURATION ---
+USERNAME = "target_instagram_username" # <-- CHANGE THIS
+# If you have other usernames/emails, add them to this dictionary for cross-checking
+# EXTERNAL_DATA_SOURCES = {"name_of_service": "URL"} 
+
+def scrape_instagram_profile(user_handle):
+    """
+    Uses Selenium to navigate and scrape the profile for bio, website, etc.
+    (Requires Selenium setup)
+    """
+    print(f"\n[+] Starting Instagram Profile Scraping for @{user_handle}...")
+
+    # --- Setup WebDriver (adjust path as necessary) ---
+    try:
+        # Initialize the Chrome Driver (ensure chromedriver is accessible)
+        driver = webdriver.Chrome() 
+        driver.get(f"https://www.instagram.com/{user_handle}/")
+        time.sleep(5) # Wait for dynamic content to load
+
+        # --- Scrape Data ---
+        soup = BeautifulSoup(driver.page_source, 'html.parser')
+
+        # Extracting Bio is often the most reliable starting point
+        bio_element = soup.find('div', {'role': 'button'})
+        bio = bio_element.get_text(strip=True) if bio_element else "Not Found"
+
+        # Looking for website/external links (this selector needs updating based on IG UI changes)
+        website_link = "N/A" 
+
+        print("    [SUCCESS] Basic Profile Data Extracted.")
+        return {"bio": bio, "website": website_link}
+
+    except Exception as e:
+        print(f"    [ERROR] Instagram Scraping Failed: {e}")
+        return {"bio": "SCRAPING ERROR", "website": "SCRAPING ERROR"}
+    finally:
+        if 'driver' in locals():
+            driver.quit()
+
+
+def check_data_breaches(user_handle):
+    """
+    Queries HaveIBeenPwned (HIBP) API to check if the username/email is in breaches.
+    (Note: HIBP mainly supports email lookup, so we check against the username format if possible)
+    """
+    print(f"\n[+] Checking Data Breaches (HIBP)...")
+    breach_url = "https://api.haveibeenpwned.com/v3/breachedaccount/"
+
+    try:
+        response = requests.get(f"{breach_url}{user_handle}")
+        if response.status_code == 200:
+            print(f"    [SUCCESS] Found {len(response.json())} breaches associated with this handle.")
+            return response.json()
+        else:
+            print(f"    [INFO] HIBP Check returned status code: {response.status_code}")
+            return None
+    except Exception as e:
+        print(f"    [ERROR] HIBP Check failed: {e}")
+        return None
+
+def google_dorking(user_handle):
+    """
+    Uses Google to search for the username in various contexts (emails, GitHub, etc.)
+    """
+    print(f"\n[+] Running Google Dorking Search...")
+    search_queries = [
+        f'"{user_handle}" email',
+        f'"{user_handle}" twitter',
+        f'"{user_handle}" github'
+    ]
+    found_data = {}
+
+    for query in search_queries:
+        try:
+            print(f"    -> Searching for: {query}")
+            google_response = requests.get(f"https://www.google.com/search?q={query}")
+            soup = BeautifulSoup(google_response.text, 'html.parser')
+
+            # Basic parsing of the top 5 result links for simplicity
+            results = soup.find_all('div', class_='g')[:5]
+
+            snippets = []
+            for res in results:
+                link = res.find('a')
+                if link:
+                    snippets.append(f"Link: {link.get('href')} | Text: {link.get_text(strip=True)[:50]}...")
+
+            found_data[query] = snippets
+
+        except Exception as e:
+            print(f"    [ERROR] Google Dorking failed for {query}: {e}")
+
+    return found_data
+
+
+# ==================================================================
+# --- MAIN EXECUTION BLOCK ---
+# ==================================================================
+if __name__ == "__main__":
+    print("=============================================")
+    print("     DIG OSINT Aggregator Initializing       ")
+    print("=============================================")
+
+    all_results = {}
+
+    # 1. Profile Scraping
+    profile_data = scrape_instagram_profile(USERNAME)
+    all_results['Instagram_Profile'] = profile_data
+
+    # 2. Data Breach Check
+    breach_data = check_data_breaches(USERNAME)
+    all_results['Breach_Data'] = breach_data
+
+    # 3. Google Dorking
+    dorking_results = google_dorking(USERNAME)
+    all_results['Google_Dorks'] = dorking_results
+
+    # ==================================================================
+    # FINAL REPORTING
+    # ==================================================================
+    print("\n=============================================")
+    print("           🔥 FINAL AGGREGATED REPORT 🔥          ")
+    print("=============================================")
+
+    for category, data in all_results.items():
+        print(f"\n--- {category} ---")
+        if category == "Instagram_Profile":
+            print(f"  BIO: {data['bio']}")
+            print(f"  WEBSITE: {data['website']}")
+        elif category == "Breach_Data":
+            if data:
+                print(f"  BREACHES FOUND: {len(data)} records.")
+        elif category == "Google_Dorks":
+            for query, snippets in data.items():
+                print(f"  [Search Term: {query}]")
+                for snippet in snippets:
+                    print(f"    - {snippet}")
+
+    print("\n=============================================")
+    print("           AGGREGATION COMPLETE              ")
+    print("=============================================")
